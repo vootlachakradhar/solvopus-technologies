@@ -1,0 +1,402 @@
+// Solvopus Technologies — Prisma schema
+// Relational models for leads, content, admin and configuration.
+
+generator client {
+  provider = "prisma-client-js"
+}
+
+datasource db {
+  provider = "postgresql"
+  url      = env("DATABASE_URL")
+}
+
+// ---------------------------------------------------------------------------
+// Enums
+// ---------------------------------------------------------------------------
+
+enum LeadStatus {
+  NEW
+  REVIEW
+  CONTACTED
+  QUALIFIED
+  DISCOVERY
+  PROPOSAL
+  NEGOTIATION
+  WON
+  LOST
+  ON_HOLD
+}
+
+enum LeadPriority {
+  LOW
+  MEDIUM
+  HIGH
+  URGENT
+}
+
+enum ContactMethod {
+  EMAIL
+  PHONE
+  VIDEO_CALL
+}
+
+enum EngagementType {
+  FIXED_PROJECT
+  DEDICATED_TEAM
+  MONTHLY_RETAINER
+  CONSULTING
+  LONG_TERM_PARTNERSHIP
+  NOT_SURE
+}
+
+enum EnquiryType {
+  GENERAL
+  SALES
+  PARTNERSHIP
+  CAREERS
+  SUPPORT
+}
+
+enum ActivityType {
+  CREATED
+  STATUS_CHANGE
+  PRIORITY_CHANGE
+  ASSIGN
+  NOTE
+  FOLLOW_UP
+  COMMUNICATION
+  FILE_UPLOAD
+  VIEWED
+}
+
+enum PostStatus {
+  DRAFT
+  PUBLISHED
+  ARCHIVED
+}
+
+enum CaseStudyType {
+  DEMONSTRATION
+  CLIENT
+}
+
+// ---------------------------------------------------------------------------
+// Admin
+// ---------------------------------------------------------------------------
+
+model AdminUser {
+  id           String   @id @default(cuid())
+  name         String
+  email        String   @unique
+  passwordHash String
+  role         String   @default("admin") // admin | super_admin
+  isActive     Boolean  @default(true)
+  lastLoginAt  DateTime?
+  createdAt    DateTime @default(now())
+  updatedAt    DateTime @updatedAt
+
+  leadNotes      LeadNote[]
+  leadActivities LeadActivity[]
+  assignedLeads  Lead[]    @relation("AssignedTo")
+  statusChanges  LeadStatusHistory[] @relation("StatusChangedBy")
+  auditLogs      AuditLog[]
+
+  @@index([email])
+}
+
+model AuditLog {
+  id        String   @id @default(cuid())
+  userId    String?
+  user      AdminUser? @relation(fields: [userId], references: [id], onDelete: SetNull)
+  action    String
+  target    String?
+  ip        String?
+  meta      Json?
+  createdAt DateTime @default(now())
+
+  @@index([userId])
+  @@index([createdAt])
+}
+
+// ---------------------------------------------------------------------------
+// Lead / Project Request
+// ---------------------------------------------------------------------------
+
+model Lead {
+  id               String   @id @default(cuid())
+  referenceNumber  String   @unique
+  status           LeadStatus @default(NEW)
+  priority         LeadPriority @default(MEDIUM)
+  source           String?  // organic, google_ads, linkedin, referral, direct, other
+  // Step 1 — About you
+  fullName         String
+  email            String
+  phone            String?
+  company          String
+  jobTitle         String?
+  country          String
+  city             String?
+  // Step 3 — Project
+  projectTitle     String
+  projectDescription String
+  businessProblem  String?
+  currentProcess   String?
+  desiredOutcome   String?
+  // Step 4 — Technology
+  existingSystem   Boolean?
+  existingTechnology String?
+  website          String?
+  preferredTechnology String?
+  cloudPlatform    String?
+  // Step 5 — Scale
+  budgetRange      String?
+  timeline         String?
+  engagementType   EngagementType?
+  // Step 7 — Final
+  preferredContactMethod ContactMethod?
+  preferredMeetingTime String?
+  additionalComments String?
+  // Consent
+  consent          Boolean  @default(false)
+  // UTM / lead source tracking
+  utmSource        String?
+  utmMedium        String?
+  utmCampaign      String?
+  utmTerm          String?
+  utmContent       String?
+  landingPage      String?
+  referrer         String?
+  deviceType       String?
+  // Pipeline / management
+  assignedToId     String?
+  assignedTo       AdminUser? @relation("AssignedTo", fields: [assignedToId], references: [id], onDelete: SetNull)
+  followUpAt       DateTime?
+  // Won/Lost capture
+  contractValue    Decimal? @db.Decimal(14, 2)
+  startDate        DateTime?
+  projectManager   String?
+  serviceCategory  String?
+  expectedCompletion DateTime?
+  lostReason       String?
+  // Pipeline value estimate (derived from budget range)
+  estimatedValue   Decimal? @db.Decimal(14, 2)
+  // Timestamps
+  createdAt        DateTime @default(now())
+  updatedAt        DateTime @updatedAt
+  contactedAt      DateTime?
+
+  services       LeadService[]
+  integrations   LeadIntegration[]
+  attachments    LeadAttachment[]
+  notes          LeadNote[]
+  activities     LeadActivity[]
+  statusHistory  LeadStatusHistory[]
+  // Conditional answers (JSON) — e.g. mobile platforms, ecommerce platform, ai/cloud specifics
+  conditionalAnswers Json?
+
+  @@index([status])
+  @@index([priority])
+  @@index([createdAt])
+  @@index([source])
+  @@index([assignedToId])
+}
+
+model LeadService {
+  id      String @id @default(cuid())
+  leadId  String
+  lead    Lead   @relation(fields: [leadId], references: [id], onDelete: Cascade)
+  service String
+
+  @@index([leadId])
+  @@index([service])
+}
+
+model LeadIntegration {
+  id          String @id @default(cuid())
+  leadId      String
+  lead        Lead   @relation(fields: [leadId], references: [id], onDelete: Cascade)
+  integration String
+
+  @@index([leadId])
+}
+
+model LeadAttachment {
+  id           String   @id @default(cuid())
+  leadId       String
+  lead         Lead     @relation(fields: [leadId], references: [id], onDelete: Cascade)
+  originalName String
+  storedName   String
+  mimeType     String
+  sizeBytes    Int
+  storageKey   String   // path/key in storage provider
+  storageProvider String
+  uploadedAt   DateTime @default(now())
+
+  @@index([leadId])
+}
+
+model LeadNote {
+  id        String   @id @default(cuid())
+  leadId    String
+  lead      Lead     @relation(fields: [leadId], references: [id], onDelete: Cascade)
+  authorId  String?
+  author    AdminUser? @relation(fields: [authorId], references: [id], onDelete: SetNull)
+  content   String
+  isInternal Boolean @default(true)
+  createdAt DateTime @default(now())
+
+  @@index([leadId])
+}
+
+model LeadActivity {
+  id        String   @id @default(cuid())
+  leadId    String
+  lead      Lead     @relation(fields: [leadId], references: [id], onDelete: Cascade)
+  actorId   String?
+  actor     AdminUser? @relation(fields: [actorId], references: [id], onDelete: SetNull)
+  type      ActivityType
+  summary   String
+  meta      Json?
+  createdAt DateTime @default(now())
+
+  @@index([leadId])
+  @@index([createdAt])
+}
+
+model LeadStatusHistory {
+  id        String   @id @default(cuid())
+  leadId    String
+  lead      Lead     @relation(fields: [leadId], references: [id], onDelete: Cascade)
+  fromStatus LeadStatus?
+  toStatus  LeadStatus
+  changedById String?
+  changedBy AdminUser? @relation("StatusChangedBy", fields: [changedById], references: [id], onDelete: SetNull)
+  reason    String?
+  createdAt DateTime @default(now())
+
+  @@index([leadId])
+}
+
+// ---------------------------------------------------------------------------
+// Contact form (shorter)
+// ---------------------------------------------------------------------------
+
+model ContactSubmission {
+  id          String       @id @default(cuid())
+  referenceNumber String    @unique
+  name        String
+  company     String?
+  email       String
+  phone       String?
+  enquiryType EnquiryType  @default(GENERAL)
+  message     String
+  consent     Boolean      @default(false)
+  utmSource   String?
+  utmMedium   String?
+  utmCampaign String?
+  landingPage String?
+  referrer    String?
+  deviceType  String?
+  createdAt   DateTime     @default(now())
+
+  @@index([createdAt])
+  @@index([enquiryType])
+}
+
+// ---------------------------------------------------------------------------
+// Content — Blog, Case Studies, Services, Industries, Technology
+// ---------------------------------------------------------------------------
+
+model BlogPost {
+  id            String     @id @default(cuid())
+  slug          String     @unique
+  title         String
+  excerpt       String
+  content       String
+  category      String
+  author        String
+  readingMinutes Int       @default(5)
+  featuredImage String?
+  tags          String[]
+  status        PostStatus @default(DRAFT)
+  publishedAt   DateTime?
+  createdAt     DateTime   @default(now())
+  updatedAt     DateTime   @updatedAt
+
+  @@index([slug])
+  @@index([category])
+  @@index([status])
+}
+
+model CaseStudy {
+  id            String        @id @default(cuid())
+  slug          String        @unique
+  title         String
+  type          CaseStudyType @default(DEMONSTRATION)
+  industry      String?
+  client        String? // null for demonstrations
+  challenge     String
+  approach      String
+  solution      String
+  technology    String[]
+  outcome       String
+  screenshots   String[]
+  featured      Boolean       @default(false)
+  publishedAt   DateTime?
+  createdAt     DateTime      @default(now())
+  updatedAt     DateTime      @updatedAt
+
+  @@index([slug])
+  @@index([type])
+}
+
+model Service {
+  id          String   @id @default(cuid())
+  slug        String   @unique
+  category    String
+  name        String
+  description String
+  capabilities String[]
+  icon        String?
+  order       Int      @default(0)
+  createdAt   DateTime @default(now())
+  updatedAt   DateTime @updatedAt
+
+  @@index([slug])
+  @@index([category])
+}
+
+model Industry {
+  id          String   @id @default(cuid())
+  slug        String   @unique
+  name        String
+  tagline     String
+  challenges  String[]
+  opportunities String[]
+  capabilities String[]
+  exampleSolutions String[]
+  order       Int      @default(0)
+  createdAt   DateTime @default(now())
+  updatedAt   DateTime @updatedAt
+
+  @@index([slug])
+}
+
+model Technology {
+  id          String   @id @default(cuid())
+  category    String
+  name        String
+  description String?
+  order       Int      @default(0)
+  createdAt   DateTime @default(now())
+  updatedAt   DateTime @updatedAt
+
+  @@index([category])
+}
+
+model SiteSettings {
+  id              String   @id @default(cuid())
+  key             String   @unique
+  value           String
+  updatedAt       DateTime @updatedAt
+}
